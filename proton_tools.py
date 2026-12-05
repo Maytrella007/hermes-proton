@@ -1818,7 +1818,7 @@ def handle_calendar(args: dict[str, Any], **_kw: Any) -> str:
                 # A calendar we cannot open (e.g. one left without keys) is skipped
                 # rather than failing the whole agenda.
                 continue
-            if len(events) >= 100:  # Proton's per-calendar page cap: more may exist
+            if len(events) >= 100:  # list_events cuts an agenda at 100 events
                 truncated = True
             for ev in events:
                 rows.append((ev.start, _format_event(ev, show_calendar=name if multiple else "")))
@@ -1847,7 +1847,7 @@ def handle_calendar(args: dict[str, Any], **_kw: Any) -> str:
     body = f"Agenda {window}{whose}:\n" + "\n".join(line for _t, line in rows)
     if truncated:
         body += (
-            "\n\n(Note: this window hit Proton's 100-event page limit, so some events may be "
+            "\n\n(Note: the agenda was cut at 100 events for a calendar, so some events may be "
             "missing. Narrow the date range for a complete agenda.)"
         )
     # Titles, locations, descriptions and organizer names come from whoever sent
