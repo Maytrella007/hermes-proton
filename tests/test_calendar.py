@@ -616,5 +616,20 @@ class CalendarToolset(unittest.TestCase):
         self.assertIsNone(tools.pre_tool_call_directive("proton_calendar", {}))
 
 
+class RecurringOccurrenceTool(unittest.TestCase):
+    def test_an_occurrence_is_printed_at_its_own_date_and_marked_recurring(self):
+        import datetime as dt
+
+        begin = int(dt.datetime(2026, 6, 8, 9, 0, tzinfo=dt.timezone.utc).timestamp())
+        occurrence = _Event(begin, "Standup")
+        occurrence.rrule = "FREQ=WEEKLY;BYDAY=MO"
+        client = _CalClient([{"ID": "C1", "Members": [{"Name": "Personal"}]}], {"C1": [occurrence]})
+        with mock.patch.object(tools.ProtonMail, "for_account", return_value=client):
+            out = tools.handle_calendar({"start": "2026-06-08", "end": "2026-06-14"})
+        line = next(l for l in out.splitlines() if "Standup" in l)
+        self.assertIn("2026-06-08 09:00-10:00", line)
+        self.assertIn("recurring", line)
+
+
 if __name__ == "__main__":
     unittest.main()
