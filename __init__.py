@@ -85,6 +85,7 @@ def _handle_cli(args) -> int:
         HumanVerificationRequired,
         ProtonError,
         TwoFactorRequired,
+        VerificationRejected,
     )
 
     store = _tools.store()
@@ -102,29 +103,37 @@ def _handle_cli(args) -> int:
             token = getattr(args, "verification_token", "") or ""
             code = getattr(args, "totp_code", "") or ""
 
-            def attempt(verification: str, totp: str):
+            interactive = sys.stdin.isatty()
+
+            def ask_code() -> str:
+                print("\nThis account needs the six-digit code from your authenticator app.")
+                return input("Six-digit code: ").strip()
+
+            def attempt(verification: str):
                 return ProtonMail.login(
                     username,
                     password.encode(),
                     session_path=path,
                     verification_token=verification,
-                    totp_code=totp,
+                    totp_code=code,
+                    totp_prompt=ask_code if interactive and not code else None,
                 )
 
             # Two things can interrupt a sign-in, and either can come first:
             # Proton's verification page, and a code from an authenticator app.
-            # Both are answered by a person, so loop until neither is pending.
+            # The code is asked for on the session that already authenticated,
+            # so a verification token is used only once.
             client = None
             while client is None:
                 try:
-                    client = attempt(token, code)
+                    client = attempt(token)
                 except HumanVerificationRequired as challenge:
                     print(
                         f"\nProton wants verification first "
                         f"({', '.join(challenge.methods)})."
                     )
                     print(f"Open this and complete it:\n\n  {challenge.web_url}\n")
-                    if not sys.stdin.isatty():
+                    if not interactive:
                         print("Then run again with:")
                         print(
                             f"  hermes proton login --verification-token {challenge.token}"
@@ -132,17 +141,17 @@ def _handle_cli(args) -> int:
                         return 1
                     input("Press Enter once it is done... ")
                     token = challenge.token
-                except TwoFactorRequired as needed:
-                    if code or not sys.stdin.isatty():
-                        print(f"\n{needed}")
+                except VerificationRejected:
+                    if not token:
+                        raise
+                    print("\nProton did not accept that verification, or it was already used.")
+                    if not interactive:
+                        print("Run again without --verification-token to get a new link.")
                         return 1
+                    token = ""
+                except TwoFactorRequired as needed:
                     print(f"\n{needed}")
-                    code = input("Six-digit code: ").strip()
-                    if not code:
-                        return 2
-                    # The verification token is kept: if Proton still accepts it
-                    # the page is not asked for twice, and if it is spent the
-                    # loop simply hands over a fresh link.
+                    return 1
             print(f"logged in as {username}")
             print("addresses: " + ", ".join(a["Email"] for a in client.addresses()))
             print(f"session saved to {path} (0600)")
