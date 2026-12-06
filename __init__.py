@@ -23,6 +23,7 @@ import getpass
 import logging
 import os
 import sys
+import time
 
 # Hermes loads this file directly, not as a package, so relative imports have
 # no parent to resolve against. Putting the plugin's own directory on sys.path
@@ -37,7 +38,7 @@ import proton_tools as _tools
 
 logger = logging.getLogger(__name__)
 
-__version__ = "0.29.0"
+__version__ = "0.30.0"
 
 
 def _setup_cli(parser) -> None:
@@ -86,6 +87,7 @@ def _handle_cli(args) -> int:
         MailboxPasswordRequired,
         ProtonError,
         TwoFactorRequired,
+        VerificationExpired,
         VerificationRejected,
     )
 
@@ -117,6 +119,22 @@ def _handle_cli(args) -> int:
                 print("\nThis account keeps a separate mailbox password, which unlocks its keys.")
                 return getpass.getpass("Mailbox password (not shown): ")
 
+            def wait_for_verification(challenge) -> str:
+                # Waiting here keeps the login on one handshake. Coming back in
+                # a later run opens a second one, which Proton takes but which
+                # buys nothing.
+                print(
+                    f"\nProton wants verification first "
+                    f"({', '.join(challenge.methods)})."
+                )
+                print(f"Open this and complete it:\n\n  {challenge.web_url}\n")
+                if challenge.expires_at:
+                    left = int(challenge.expires_at - time.time())
+                    if left > 0:
+                        print(f"It expires in about {left}s, so come straight back.\n")
+                input("Press Enter once it is done... ")
+                return challenge.token
+
             def attempt(verification: str):
                 return ProtonMail.login(
                     username,
@@ -126,36 +144,43 @@ def _handle_cli(args) -> int:
                     totp_code=code,
                     totp_prompt=ask_code if interactive and not code else None,
                     mailbox_prompt=ask_mailbox_password if interactive else None,
+                    verification_prompt=wait_for_verification if interactive else None,
                 )
 
             # Two things can interrupt a sign-in, and either can come first:
             # Proton's verification page, and a code from an authenticator app.
-            # The code is asked for on the session that already authenticated,
-            # so a verification token is used only once.
+            # Both are settled on the session that is already open, so neither
+            # costs a second handshake.
             client = None
+            refused = 0
             while client is None:
                 try:
                     client = attempt(token)
                 except HumanVerificationRequired as challenge:
+                    # Only without a terminal: nobody is here to hold the
+                    # handshake open, so the token is printed instead.
                     print(
                         f"\nProton wants verification first "
                         f"({', '.join(challenge.methods)})."
                     )
                     print(f"Open this and complete it:\n\n  {challenge.web_url}\n")
-                    if not interactive:
-                        print("Then run again with:")
-                        print(
-                            f"  hermes proton login --verification-token {challenge.token}"
-                        )
-                        return 1
-                    input("Press Enter once it is done... ")
-                    token = challenge.token
+                    print("Then run again with:")
+                    print(
+                        f"  hermes proton login --verification-token {challenge.token}"
+                    )
+                    return 1
+                except VerificationExpired as late:
+                    print(f"\n{late}")
+                    return 1
                 except VerificationRejected:
-                    if not token:
-                        raise
+                    # A token given by hand belongs to a handshake that has gone.
+                    # Drop it and let one fresh check be settled on this one;
+                    # once only, so a check Proton keeps refusing ends here
+                    # rather than sending the reader back to the page for ever.
+                    refused += 1
                     print("\nProton did not accept that verification, or it was already used.")
-                    if not interactive:
-                        print("Run again without --verification-token to get a new link.")
+                    if not token or not interactive or refused > 1:
+                        print("Run again for a fresh link.")
                         return 1
                     token = ""
                 except TwoFactorRequired as needed:

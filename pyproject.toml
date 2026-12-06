@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "protonlite"
-version = "0.29.0"
+version = "0.30.0"
 description = "MIT-licensed Proton Mail client, and a Proton connector for Hermes Agent"
 readme = "README.md"
 requires-python = ">=3.10"

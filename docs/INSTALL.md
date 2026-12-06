@@ -245,9 +245,13 @@ recent from?"*
 - **"Sending is disabled: no recipient allowlist is configured."**
   Set the `allowed_recipients` setting (step 4), or `PROTON_ALLOWED_RECIPIENTS`
   in `~/.hermes/.env` and restart the gateway.
-- **It keeps asking for the verification page.** Complete the printed link in a
-  real browser; if Proton rate-limits repeated logins, sign in once from a browser
-  and retry.
+- **It keeps asking for the verification page.** Up to 0.29.0 a refused check sent
+  you back to the page without end: the login cleared the token, started over, and
+  asked again, with nothing to stop it. From 0.30.0 at most two checks are answered
+  and a refusal stops with a reason. The link itself is good for about half an hour,
+  and the prompt prints how long is left; the round inside Proton's own widget runs
+  out far sooner, so if the page says the challenge expired, start it again there
+  rather than closing the terminal.
 - **Two-factor:** use a code from an authenticator app. A hardware security key
   (FIDO2/U2F) will not work — add an app code as an alternative in Proton's
   settings.
