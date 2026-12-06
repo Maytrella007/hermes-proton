@@ -83,6 +83,7 @@ def _handle_cli(args) -> int:
     from protonlite.client import ProtonMail
     from protonlite.errors import (
         HumanVerificationRequired,
+        MailboxPasswordRequired,
         ProtonError,
         TwoFactorRequired,
         VerificationRejected,
@@ -109,6 +110,13 @@ def _handle_cli(args) -> int:
                 print("\nThis account needs the six-digit code from your authenticator app.")
                 return input("Six-digit code: ").strip()
 
+            def ask_mailbox_password() -> str:
+                # Asked only when Proton answers that the account keeps its mailbox
+                # password apart, so an ordinary account never sees this. Hidden like
+                # the first one, and never put in an argument or the session file.
+                print("\nThis account keeps a separate mailbox password, which unlocks its keys.")
+                return getpass.getpass("Mailbox password (not shown): ")
+
             def attempt(verification: str):
                 return ProtonMail.login(
                     username,
@@ -117,6 +125,7 @@ def _handle_cli(args) -> int:
                     verification_token=verification,
                     totp_code=code,
                     totp_prompt=ask_code if interactive and not code else None,
+                    mailbox_prompt=ask_mailbox_password if interactive else None,
                 )
 
             # Two things can interrupt a sign-in, and either can come first:
@@ -150,6 +159,9 @@ def _handle_cli(args) -> int:
                         return 1
                     token = ""
                 except TwoFactorRequired as needed:
+                    print(f"\n{needed}")
+                    return 1
+                except MailboxPasswordRequired as needed:
                     print(f"\n{needed}")
                     return 1
             print(f"logged in as {username}")
