@@ -26,12 +26,12 @@ when the plugin is enabled, so an install left disabled has none of them yet.
 
 ```bash
 hermes plugins update hermes-proton
-hermes pm install          # then restart the chat service (gateway/dashboard)
 ```
 
-Dependencies are resolved when a plugin is enabled, not when it is updated, which
-is why the resync follows. A release that declares no new dependency works without
-it, but running it costs nothing.
+The dependencies ride along: the update resolves and installs them in the same
+transaction that publishes the new tree. A dependency the release declares for the
+first time needs a terminal user to consent to it, so an update driven from the
+dashboard or by the gateway's auto-apply is refused instead of half applied.
 
 If the plugin came from the Hermes plugin catalog rather than from this repository,
 `hermes plugins update` re-pins it to the commit the catalog entry names instead of

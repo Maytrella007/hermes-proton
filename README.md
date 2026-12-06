@@ -89,12 +89,13 @@ Proton's own apps do. There is no solver here.
 
 ```bash
 hermes plugins update hermes-proton
-hermes pm install          # then restart the chat service, as above
 ```
 
-The update brings the new code and nothing else: dependencies are resolved when a
-plugin is *enabled*, not when it is updated, so a release that declares a new
-dependency does not load until that resync runs.
+The update resolves and installs the plugin's Python dependencies in the same
+transaction that publishes the new tree, so a release that declares a new one
+arrives ready. A newly declared dependency does need someone at a terminal to
+consent to it: an update run from the dashboard, or by the gateway's auto-apply,
+is refused rather than applied half way.
 
 An install that came from the Hermes plugin catalog updates on a different path. It
 re-pins to the commit the catalog entry names and never pulls from this repository,
