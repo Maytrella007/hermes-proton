@@ -50,6 +50,14 @@ What happens:
 3. **Two-factor.** If the account has an authenticator app, it asks for the
    current six-digit code. Type it straight away — codes expire in ~30 seconds.
    It never asks for the authenticator's setup secret, only one live code.
+4. **Mailbox password.** Only for accounts in Proton's two-password mode, where
+   the password that signs you in and the password that decrypts your data are
+   different. It is asked for last, in a prompt that does not echo, and is used
+   to unlock the keys and nothing else: it is never stored, and the session file
+   keeps the derived passphrase rather than either password. An ordinary
+   one-password account never sees this step. If the mailbox password is wrong
+   the login stops there and says so, instead of reporting success and leaving a
+   session that can read nothing.
 
 Then check it:
 

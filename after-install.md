@@ -15,6 +15,8 @@ hermes proton login --user you@proton.me
 
 It asks for the password privately (not echoed), walks you through Proton's
 verification page and a 2FA code if the account has one, and saves the session.
+An account in Proton's two-password mode is asked for its mailbox password too,
+in the same hidden way; a one-password account never sees that prompt.
 Or just tell the agent **"sign in to Proton as you@proton.me"** and it hands you
 that same command to run — it never takes the password through the chat. Nothing
 keeps the password afterwards: what is saved is a session token plus the

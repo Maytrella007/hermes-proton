@@ -14,7 +14,13 @@ import sys
 from typing import Any
 
 from .client import DEFAULT_SESSION_PATH, SYSTEM_LABELS, ProtonMail
-from .errors import HumanVerificationRequired, ProtonError, TwoFactorRequired
+from .errors import (
+    HumanVerificationRequired,
+    MailboxPasswordRequired,
+    ProtonError,
+    TwoFactorRequired,
+    VerificationRejected,
+)
 from .htmltext import render_body
 
 
@@ -30,46 +36,60 @@ def _cmd_login(args: argparse.Namespace) -> int:
         return 2
     token = getattr(args, "verification_token", "") or ""
     code = getattr(args, "totp_code", "") or ""
-    try:
-        client = ProtonMail.login(
-            username,
-            password.encode(),
-            session_path=args.session,
-            verification_token=token,
-            totp_code=code,
-        )
-    except TwoFactorRequired as needed:
-        print(f"\n{needed}")
-        if code or not sys.stdin.isatty():
+    interactive = sys.stdin.isatty()
+
+    def ask_code() -> str:
+        print("\nThis account needs the six-digit code from your authenticator app.")
+        return input("Six-digit code: ").strip()
+
+    def ask_mailbox_password() -> str:
+        # Asked only when Proton answers that the account is in two-password mode,
+        # so an ordinary account never sees this. Hidden like the first one, and
+        # never put in an argument, an environment variable or the session file.
+        print("\nThis account keeps a separate mailbox password, which unlocks its keys.")
+        return getpass.getpass("Mailbox password (not shown): ")
+
+    # Two things can interrupt a sign-in, and either can come first: Proton's
+    # verification page, and the authenticator code. The code is asked for on
+    # the session that already authenticated, so the token is used only once.
+    while True:
+        try:
+            client = ProtonMail.login(
+                username,
+                password.encode(),
+                session_path=args.session,
+                verification_token=token,
+                totp_code=code,
+                totp_prompt=ask_code if interactive and not code else None,
+                mailbox_prompt=ask_mailbox_password if interactive else None,
+            )
+            break
+        except MailboxPasswordRequired as needed:
+            print(f"\n{needed}")
             return 1
-        code = input("Six-digit code: ").strip()
-        if not code:
-            return 2
-        client = ProtonMail.login(
-            username,
-            password.encode(),
-            session_path=args.session,
-            verification_token=token,
-            totp_code=code,
-        )
-    except HumanVerificationRequired as challenge:
-        # Proton points at a page where a person completes the check, then the
-        # same token is what gets the login through. Interactively we can wait
-        # right here; otherwise print it and let the caller come back with it.
-        print(f"\nProton wants verification before this login ({', '.join(challenge.methods)}).")
-        print(f"Open this and complete it:\n\n  {challenge.web_url}\n")
-        if not sys.stdin.isatty():
-            print("Then run the login again with:")
-            print(f"  --verification-token {challenge.token}")
+        except TwoFactorRequired as needed:
+            print(f"\n{needed}")
             return 1
-        input("Press Enter once it is done... ")
-        client = ProtonMail.login(
-            username,
-            password.encode(),
-            session_path=args.session,
-            verification_token=challenge.token,
-            totp_code=code,
-        )
+        except VerificationRejected:
+            if not token:
+                raise
+            print("\nProton did not accept that verification, or it was already used.")
+            if not interactive:
+                print("Run the login again without --verification-token to get a new link.")
+                return 1
+            token = ""
+        except HumanVerificationRequired as challenge:
+            # Proton points at a page where a person completes the check, then the
+            # same token is what gets the login through. Interactively we can wait
+            # right here; otherwise print it and let the caller come back with it.
+            print(f"\nProton wants verification before this login ({', '.join(challenge.methods)}).")
+            print(f"Open this and complete it:\n\n  {challenge.web_url}\n")
+            if not interactive:
+                print("Then run the login again with:")
+                print(f"  --verification-token {challenge.token}")
+                return 1
+            input("Press Enter once it is done... ")
+            token = challenge.token
 
     addresses = [a["Email"] for a in client.addresses()]
     print(f"logged in as {username}")
@@ -151,6 +171,83 @@ def _summary_dict(message: Any) -> dict[str, Any]:
     }
 
 
+def _mcp_module(name: str):
+    """Import a module of the separate ``protonlite-mcp`` package, or say how to
+    install it and return None.
+
+    The MCP server and its send policy live in that package so a plain library
+    install stays light. These commands are kept as aliases of its own
+    ``protonlite-mcp`` command, which does not need the library's CLI.
+    """
+    import importlib
+
+    try:
+        return importlib.import_module(f"protonlite_mcp.{name}")
+    except ModuleNotFoundError as exc:
+        missing = (exc.name or "").split(".")[0]
+        if missing == "protonlite_mcp":
+            print(
+                "the MCP server is a separate package: pip install protonlite-mcp "
+                '(or pip install "protonlite[mcp]")',
+                file=sys.stderr,
+            )
+        else:
+            print(f"the MCP server needs {missing}: pip install --upgrade protonlite-mcp", file=sys.stderr)
+        return None
+
+
+def _cmd_mcp(args: argparse.Namespace) -> int:
+    server = _mcp_module("server")
+    if server is None:
+        return 1
+    server.main()
+    return 0
+
+
+def _print_policy() -> int:
+    # Reuse the same status text the MCP server shows, so the CLI and the agent
+    # describe the policy identically.
+    mcp_tools = _mcp_module("tools")
+    if mcp_tools is None:
+        return 1
+    print(mcp_tools.email_policy_status())
+    return 0
+
+
+def _cmd_policy_show(args: argparse.Namespace) -> int:
+    return _print_policy()
+
+
+def _cmd_policy_allow(args: argparse.Namespace) -> int:
+    policy = _mcp_module("policy")
+    if policy is None:
+        return 1
+    policy.set_allowed(args.recipients)
+    return _print_policy()
+
+
+def _cmd_policy_ceiling(args: argparse.Namespace) -> int:
+    policy = _mcp_module("policy")
+    if policy is None:
+        return 1
+    if args.clear:
+        policy.set_locked(ceiling=None)
+    elif args.recipients:
+        policy.set_locked(ceiling=args.recipients)
+    else:
+        print("give one or more addresses/globs, or --clear to remove the ceiling", file=sys.stderr)
+        return 1
+    return _print_policy()
+
+
+def _cmd_policy_require_confirm(args: argparse.Namespace) -> int:
+    policy = _mcp_module("policy")
+    if policy is None:
+        return 1
+    policy.set_locked(require_confirmation=(args.state == "on"))
+    return _print_policy()
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="protonlite", description="Read and send Proton Mail from the command line."
@@ -210,6 +307,41 @@ def build_parser() -> argparse.ArgumentParser:
     )
     send.add_argument("--sender", help="which of your addresses to send from")
     send.set_defaults(func=_cmd_send)
+
+    mcp_server = sub.add_parser(
+        "mcp", help="run the MCP server over stdio (needs the protonlite-mcp package)"
+    )
+    mcp_server.set_defaults(func=_cmd_mcp)
+
+    policy_p = sub.add_parser(
+        "policy",
+        help="manage the MCP server's send policy (needs the protonlite-mcp package)",
+    )
+    psub = policy_p.add_subparsers(dest="policy_cmd", required=True)
+
+    p_show = psub.add_parser("show", help="print the current send policy")
+    p_show.set_defaults(func=_cmd_policy_show)
+
+    p_allow = psub.add_parser(
+        "allow", help="set the recipient allowlist (addresses or globs; '*' opens it, none blocks all)"
+    )
+    p_allow.add_argument("recipients", nargs="*", help="addresses or globs; omit to block all sends")
+    p_allow.set_defaults(func=_cmd_policy_allow)
+
+    p_ceiling = psub.add_parser(
+        "ceiling",
+        help="set a HARD recipient ceiling the agent cannot loosen (empty + --clear removes it)",
+    )
+    p_ceiling.add_argument("recipients", nargs="*", help="addresses or globs the agent may never exceed")
+    p_ceiling.add_argument("--clear", action="store_true", help="remove the hard ceiling")
+    p_ceiling.set_defaults(func=_cmd_policy_ceiling)
+
+    p_rc = psub.add_parser(
+        "require-confirm",
+        help="on: enforce confirmation so the agent cannot send (a person sends from the CLI); off: lift it",
+    )
+    p_rc.add_argument("state", choices=["on", "off"])
+    p_rc.set_defaults(func=_cmd_policy_require_confirm)
 
     return parser
 
