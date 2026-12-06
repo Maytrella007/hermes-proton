@@ -85,6 +85,22 @@ Proton's own apps do. There is no solver here.
 > restarts, reboots and new chats do **not** need this. See the installation
 > guide's troubleshooting.
 
+### Updating
+
+```bash
+hermes plugins update hermes-proton
+hermes pm install          # then restart the chat service, as above
+```
+
+The update brings the new code and nothing else: dependencies are resolved when a
+plugin is *enabled*, not when it is updated, so a release that declares a new
+dependency does not load until that resync runs.
+
+An install that came from the Hermes plugin catalog updates on a different path. It
+re-pins to the commit the catalog entry names and never pulls from this repository,
+so it moves when that entry moves. `hermes plugins list` tells the two apart in its
+Source column: `catalog:<tier>@<sha>` against a plain `git`.
+
 ### Or ask the agent, and it points you to the terminal
 
 When you start from a chat window, tell the agent to sign in and it hands you

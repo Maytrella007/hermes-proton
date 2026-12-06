@@ -22,6 +22,22 @@ hermes plugins list        # hermes-proton should show "enabled"
 `--enable` matters: the Python dependencies (PGPy, bcrypt, requests) are resolved
 when the plugin is enabled, so an install left disabled has none of them yet.
 
+### Updating it later
+
+```bash
+hermes plugins update hermes-proton
+hermes pm install          # then restart the chat service (gateway/dashboard)
+```
+
+Dependencies are resolved when a plugin is enabled, not when it is updated, which
+is why the resync follows. A release that declares no new dependency works without
+it, but running it costs nothing.
+
+If the plugin came from the Hermes plugin catalog rather than from this repository,
+`hermes plugins update` re-pins it to the commit the catalog entry names instead of
+pulling: it moves when that entry moves. `hermes plugins list` shows which kind an
+install is in its Source column, `catalog:<tier>@<sha>` or a plain `git`.
+
 ---
 
 ## 2. Sign in to Proton

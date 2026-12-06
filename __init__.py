@@ -37,7 +37,7 @@ import proton_tools as _tools
 
 logger = logging.getLogger(__name__)
 
-__version__ = "0.28.0"
+__version__ = "0.29.0"
 
 
 def _setup_cli(parser) -> None:

@@ -1,5 +1,5 @@
 name: hermes-proton
-version: 0.28.0
+version: 0.29.0
 description: >
   Proton Mail for Hermes. Reads and sends mail through Proton's own API — no
   Proton Bridge and no paid plan required — using an MIT-licensed client written
