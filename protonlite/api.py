@@ -94,13 +94,30 @@ class Session:
         )
 
 
+def _private_dir(path: Path) -> None:
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path.chmod(0o700)
+
+
 def write_session(session: Session, path: str | os.PathLike[str]) -> None:
     """Write the session with 0600 permissions, replacing any previous file atomically."""
     target = Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_suffix(target.suffix + ".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     try:
+        target.parent.chmod(0o700)
+    except OSError:
+        pass
+    tmp = target.with_suffix(target.suffix + ".tmp")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    try:
+        fd = os.open(tmp, flags, 0o600)
+    except FileExistsError:
+        tmp = target.with_name(f".{target.name}.{secrets.token_hex(8)}.tmp")
+        fd = os.open(tmp, flags, 0o600)
+    try:
+        os.chmod(tmp, 0o600)
         with os.fdopen(fd, "w") as handle:
             handle.write(session.to_json())
     except BaseException:
