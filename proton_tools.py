@@ -1259,6 +1259,24 @@ PROTON_GET_ATTACHMENT_SCHEMA = _schema(
 )
 
 
+def _write_private(path: Path, data: bytes) -> None:
+    """Create a decrypted download with owner-only permissions, never overwriting."""
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    try:
+        fd = os.open(path, flags, 0o600)
+    except FileExistsError:
+        raise FileExistsError(f"download destination already exists: {path}") from None
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+
+
 def handle_get_attachment(args: dict[str, Any], **_kw: Any) -> str:
     message_id = str(args.get("message_id") or args.get("id") or "").strip()
     if not message_id:
@@ -1288,9 +1306,12 @@ def handle_get_attachment(args: dict[str, Any], **_kw: Any) -> str:
         return f"Proton error: {exc}"
 
     dest_dir = _root() / "attachments" / _safe_name(message_id)
-    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     path = dest_dir / _safe_name(fname)
-    path.write_bytes(data)
+    try:
+        _write_private(path, data)
+    except FileExistsError as exc:
+        return f"Not saved: {exc}. Choose another attachment or remove the existing file first."
     answer = (
         f"Saved {fname} ({mime}, {len(data)} bytes) to {path}. "
         "You can open or read that file now."
@@ -2376,9 +2397,12 @@ def handle_drive_download(args: dict[str, Any], **_kw: Any) -> str:
     except ProtonError as exc:
         return f"Proton error: {exc}"
     dest_dir = _root() / "drive"
-    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     dest = dest_dir / _safe_name(name)
-    dest.write_bytes(data)
+    try:
+        _write_private(dest, data)
+    except FileExistsError as exc:
+        return f"Not saved: {exc}. Remove or move the existing download first."
     answer = f"Downloaded {name} ({mime or 'file'}, {len(data):,} bytes) to {dest}. You can open or read it now."
     textual = mime.startswith("text/") or name.lower().endswith((".txt", ".md", ".csv", ".json", ".log"))
     if textual and len(data) <= 20_000:
