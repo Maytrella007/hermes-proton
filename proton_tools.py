@@ -772,6 +772,7 @@ def upload_approval_directive(args: dict[str, Any]) -> dict[str, Any]:
     """
     raw = str(args.get("local_path") or "").strip()
     where = str(Path(raw).expanduser().resolve()) if raw else "(no path)"
+    display_where = _one_line(where, 4096)
     folder = _one_line(args.get("folder"), 200)
     name = _one_line(args.get("name"), 200) or Path(where).name
     destination = f"{folder.rstrip('/')}/{name}" if folder else name
@@ -779,9 +780,9 @@ def upload_approval_directive(args: dict[str, Any]) -> dict[str, Any]:
         "action": "approve",
         "message": (
             f"Upload a file from this machine to Proton Drive:\n"
-            f"  - from {where}\n  - to {destination!r} in Drive"
+            f"  - from {display_where}\n  - to {destination!r} in Drive"
         ),
-        "rule_key": f"proton_drive_upload:{where}|{destination.lower()}",
+        "rule_key": "proton_drive_upload:" + json.dumps([where, destination.lower()], ensure_ascii=True),
     }
 
 

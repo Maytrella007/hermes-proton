@@ -13,6 +13,7 @@ from pathlib import Path
 
 import proton_tools as tools
 from protonlite.accounts import AccountStore, default_root
+from protonlite.api import Session, write_session
 from protonlite.errors import ProtonError, SessionExpired
 
 
@@ -30,6 +31,24 @@ def _write(path: Path, address: str) -> None:
             }
         )
     )
+
+
+class SessionPermissions(unittest.TestCase):
+    def test_existing_parent_directory_permissions_are_preserved(self) -> None:
+        with tempfile.TemporaryDirectory() as parent:
+            parent_path = Path(parent)
+            parent_path.chmod(0o775)
+            session_path = parent_path / "session.json"
+            write_session(Session(uid="u", access_token="a"), session_path)
+            self.assertEqual(parent_path.stat().st_mode & 0o777, 0o775)
+            self.assertEqual(session_path.stat().st_mode & 0o777, 0o600)
+
+    def test_new_parent_directory_is_created_private(self) -> None:
+        with tempfile.TemporaryDirectory() as parent:
+            session_path = Path(parent) / "sessions" / "session.json"
+            write_session(Session(uid="u", access_token="a"), session_path)
+            self.assertEqual(session_path.parent.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(session_path.stat().st_mode & 0o777, 0o600)
 
 
 class Resolution(unittest.TestCase):
