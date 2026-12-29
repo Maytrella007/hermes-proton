@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import tempfile
 import types
@@ -261,6 +262,16 @@ class DriveUploadApproval(unittest.TestCase):
         self.assertEqual(d["action"], "approve")
         self.assertIn(str(Path("~/.ssh/id_rsa").expanduser().resolve()), d["message"])
         self.assertIn("Shared/report.pdf", d["message"])
+
+    def test_control_characters_in_source_path_cannot_forge_prompt_lines(self):
+        with tempfile.TemporaryDirectory() as root:
+            malicious = str(Path(root) / "private.txt\n  - from public.txt")
+            directive = tools.pre_tool_call_directive(
+                "proton_drive_upload", {"local_path": malicious}
+            )
+            self.assertNotIn("private.txt\n  - from public.txt", directive["message"])
+            self.assertIn("private.txt - from public.txt", directive["message"])
+            self.assertIn(json.dumps([str(Path(malicious).resolve()), "private.txt\n  - from public.txt"], ensure_ascii=True), directive["rule_key"])
 
     def test_always_is_per_file_and_per_destination(self):
         first = tools.pre_tool_call_directive("proton_drive_upload", {"local_path": "/tmp/a.pdf"})

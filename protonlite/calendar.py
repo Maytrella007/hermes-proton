@@ -521,17 +521,46 @@ def parse_invite(ics: str) -> dict:
     the attendee list [{email, token}].
     """
     out: dict = {"attendees": [], "timing": []}
+    in_vevent = False
+    in_other_component = False
+    seen_event = False
     for line in _unfold(ics):
         if ":" not in line:
             continue
         name, value = line.split(":", 1)
         bare = name.split(";", 1)[0].upper()
+        if bare == "BEGIN":
+            component = value.strip().upper()
+            if component == "VEVENT":
+                if seen_event:
+                    raise ProtonError("an invitation must contain exactly one event")
+                in_vevent = True
+                seen_event = True
+            elif component in {"VALARM", "VTODO", "VJOURNAL", "VTIMEZONE"}:
+                in_other_component = True
+            continue
+        if bare == "END":
+            component = value.strip().upper()
+            if component == "VEVENT":
+                in_vevent = False
+            elif component in {"VALARM", "VTODO", "VJOURNAL", "VTIMEZONE"}:
+                in_other_component = False
+            continue
+        if not in_vevent or in_other_component:
+            continue
         params = name.split(";")[1:]
         if bare == "UID":
+            if "uid" in out:
+                raise ProtonError("an invitation has more than one UID")
             out["uid"] = value
         elif bare == "ORGANIZER":
+            if "organizer" in out:
+                raise ProtonError("an invitation has more than one organizer")
             out["organizer"] = value.replace("mailto:", "", 1).strip()
         elif bare in ("DTSTART", "DTEND"):
+            if bare in out.get("_seen_timing", set()):
+                raise ProtonError("an invitation has duplicate event timing")
+            out.setdefault("_seen_timing", set()).add(bare)
             out["timing"].append(f"{name}:{value}")
         elif bare == "SUMMARY":
             out["summary"] = _unescape(value)
@@ -547,6 +576,9 @@ def parse_invite(ics: str) -> dict:
             out["attendees"].append(
                 {"email": value.replace("mailto:", "", 1).strip(), "token": token}
             )
+    if not seen_event:
+        raise ProtonError("an invitation has no event component")
+    out.pop("_seen_timing", None)
     return out
 
 

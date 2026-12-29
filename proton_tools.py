@@ -17,6 +17,7 @@ wrong account sending mail is not a convenience worth having.
 from __future__ import annotations
 
 import fnmatch
+import json
 import mimetypes
 import os
 import re
@@ -566,12 +567,13 @@ def handle_send(args: dict[str, Any], **_kw: Any) -> str:
         # An item is either a bare path, or {path, inline, cid} for an image
         # the HTML body embeds with <img src="cid:...">.
         spec = {"path": raw} if isinstance(raw, str) else dict(raw or {})
-        raw_path = spec.get("path")
+        # Resolve exactly the same user-visible path the approval prompt
+        # resolves. Stripping whitespace in one place and not the other made
+        # the approval describe a different file from the one read.
+        raw_path = str(spec.get("path") or "").strip()
         if not raw_path:
             return "Each attachment is a file path, or an object with a path."
-        # resolve(), like the approval prompt: a person who approved
-        # /home/you/report.pdf must not have a symlink read in its place.
-        path = Path(str(raw_path)).expanduser().resolve()
+        path = Path(raw_path).expanduser().resolve()
         if not path.is_file():
             return f"Attachment not found: {path}"
         if path.stat().st_size > ATTACHMENT_LIMIT:
@@ -700,9 +702,15 @@ def send_approval_directive(args: dict[str, Any]) -> dict[str, Any]:
     named by its resolved absolute path now, and a different file is a
     different question.
     """
-    to = [_one_line(a, 80) for a in _as_list(args.get("to"))]
-    cc = [_one_line(a, 80) for a in _as_list(args.get("cc"))]
-    bcc = [_one_line(a, 80) for a in _as_list(args.get("bcc"))]
+    # The prompt can shorten long addresses for display, but approval
+    # identity must use the full normalized values: two long addresses with
+    # the same prefix are different recipients and different questions.
+    raw_to = [str(a).strip() for a in _as_list(args.get("to")) if str(a).strip()]
+    raw_cc = [str(a).strip() for a in _as_list(args.get("cc")) if str(a).strip()]
+    raw_bcc = [str(a).strip() for a in _as_list(args.get("bcc")) if str(a).strip()]
+    to = [_one_line(a, 80) for a in raw_to]
+    cc = [_one_line(a, 80) for a in raw_cc]
+    bcc = [_one_line(a, 80) for a in raw_bcc]
     subject = _one_line(args.get("subject"))
     files = attachment_paths(args.get("attachments"))
     parts = ["to " + (", ".join(to) or "(nobody)")]
@@ -716,12 +724,15 @@ def send_approval_directive(args: dict[str, Any]) -> dict[str, Any]:
         extra = f"\nAttaching {len(files)} local file(s), read from this machine:\n{shown}"
     verb = "Reply in thread" if str(args.get("reply_to") or "").strip() else "Send email"
     message = f'{verb} {"; ".join(parts)}; subject "{subject}"{extra}'
-    recipients = sorted({r.strip().lower() for r in (to + cc + bcc) if r.strip()})
-    rule_key = "proton_send:" + ",".join(recipients)
+    # JSON arrays avoid separators that can be present inside a path or an
+    # address. The approval key must distinguish both the exact recipients
+    # and the exact file set, not a lossy comma-joined representation.
+    recipients = sorted({r.lower() for r in (raw_to + raw_cc + raw_bcc)})
+    rule_key = "proton_send:" + json.dumps(recipients, ensure_ascii=True, separators=(",", ":"))
     if files:
         # The files were part of the question, so they are part of what a
         # person answered: "always" covers these recipients with these files.
-        rule_key += "|files:" + ",".join(sorted(files))
+        rule_key += "|files:" + json.dumps(sorted(files), ensure_ascii=True, separators=(",", ":"))
     return {
         "action": "approve",
         "message": message,
@@ -759,8 +770,9 @@ def upload_approval_directive(args: dict[str, Any]) -> dict[str, Any]:
     the only moment where the file is still identifiable, and the key is per
     file and per destination.
     """
-    raw = _one_line(args.get("local_path"), 4096)
+    raw = str(args.get("local_path") or "").strip()
     where = str(Path(raw).expanduser().resolve()) if raw else "(no path)"
+    display_where = _one_line(where, 4096)
     folder = _one_line(args.get("folder"), 200)
     name = _one_line(args.get("name"), 200) or Path(where).name
     destination = f"{folder.rstrip('/')}/{name}" if folder else name
@@ -768,9 +780,9 @@ def upload_approval_directive(args: dict[str, Any]) -> dict[str, Any]:
         "action": "approve",
         "message": (
             f"Upload a file from this machine to Proton Drive:\n"
-            f"  - from {where}\n  - to {destination!r} in Drive"
+            f"  - from {display_where}\n  - to {destination!r} in Drive"
         ),
-        "rule_key": f"proton_drive_upload:{where}|{destination.lower()}",
+        "rule_key": "proton_drive_upload:" + json.dumps([where, destination.lower()], ensure_ascii=True),
     }
 
 
@@ -819,10 +831,11 @@ def pre_tool_call_directive(tool_name: str, args: dict[str, Any] | None):
         return upload_approval_directive(args or {})
     if tool_name == "proton_drive_share":
         path = _one_line((args or {}).get("path"))
+        raw_path = str((args or {}).get("path") or "")
         return {
             "action": "approve",
             "message": f"Create a PUBLIC view link for {path!r} in Proton Drive (anyone with the URL can see it)",
-            "rule_key": f"proton_drive_share:{path.lower()}",
+            "rule_key": f"proton_drive_share:{json.dumps(raw_path, ensure_ascii=True)}",
         }
     if tool_name == "proton_rsvp":
         answer = str((args or {}).get("answer") or "").strip().lower()
@@ -1247,6 +1260,24 @@ PROTON_GET_ATTACHMENT_SCHEMA = _schema(
 )
 
 
+def _write_private(path: Path, data: bytes) -> None:
+    """Create a decrypted download with owner-only permissions, never overwriting."""
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    try:
+        fd = os.open(path, flags, 0o600)
+    except FileExistsError:
+        raise FileExistsError(f"download destination already exists: {path}") from None
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+
+
 def handle_get_attachment(args: dict[str, Any], **_kw: Any) -> str:
     message_id = str(args.get("message_id") or args.get("id") or "").strip()
     if not message_id:
@@ -1276,9 +1307,12 @@ def handle_get_attachment(args: dict[str, Any], **_kw: Any) -> str:
         return f"Proton error: {exc}"
 
     dest_dir = _root() / "attachments" / _safe_name(message_id)
-    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     path = dest_dir / _safe_name(fname)
-    path.write_bytes(data)
+    try:
+        _write_private(path, data)
+    except FileExistsError as exc:
+        return f"Not saved: {exc}. Choose another attachment or remove the existing file first."
     answer = (
         f"Saved {fname} ({mime}, {len(data)} bytes) to {path}. "
         "You can open or read that file now."
@@ -2364,9 +2398,12 @@ def handle_drive_download(args: dict[str, Any], **_kw: Any) -> str:
     except ProtonError as exc:
         return f"Proton error: {exc}"
     dest_dir = _root() / "drive"
-    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     dest = dest_dir / _safe_name(name)
-    dest.write_bytes(data)
+    try:
+        _write_private(dest, data)
+    except FileExistsError as exc:
+        return f"Not saved: {exc}. Remove or move the existing download first."
     answer = f"Downloaded {name} ({mime or 'file'}, {len(data):,} bytes) to {dest}. You can open or read it now."
     textual = mime.startswith("text/") or name.lower().endswith((".txt", ".md", ".csv", ".json", ".log"))
     if textual and len(data) <= 20_000:

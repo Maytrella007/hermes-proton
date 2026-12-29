@@ -95,12 +95,23 @@ class Session:
 
 
 def write_session(session: Session, path: str | os.PathLike[str]) -> None:
-    """Write the session with 0600 permissions, replacing any previous file atomically."""
+    """Write a private session file, replacing any previous file atomically."""
     target = Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
+    # Set private permissions only when this call creates the leaf directory.
+    # Callers may intentionally store sessions in an existing shared directory;
+    # changing that directory's mode would be a surprising side effect.
+    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     tmp = target.with_suffix(target.suffix + ".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
     try:
+        fd = os.open(tmp, flags, 0o600)
+    except FileExistsError:
+        tmp = target.with_name(f".{target.name}.{secrets.token_hex(8)}.tmp")
+        fd = os.open(tmp, flags, 0o600)
+    try:
+        os.chmod(tmp, 0o600)
         with os.fdopen(fd, "w") as handle:
             handle.write(session.to_json())
     except BaseException:
